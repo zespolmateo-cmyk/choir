@@ -73,7 +73,7 @@ private:
 };
 
 //==============================================================================
-class VoiceEditorBase : public juce::Component
+class VoiceEditorBase : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     VoiceEditorBase (MateoChoirProcessor& p, int idx) : proc (p), index (idx), accent (col::voice (idx)) {}
@@ -115,10 +115,14 @@ class VoiceRow : public VoiceEditorBase
 {
 public:
     VoiceRow (MateoChoirProcessor&, FaceStore&, int index);
+    ~VoiceRow() override;
     void refresh (const SectionState&);
     void tick();
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override  { if (onSelect) onSelect(); }
+    void setSelected (bool s)                          { if (s != selected) { selected = s; repaint(); } }
+    std::function<void()> onSelect;
 
 private:
     FaceView face;
@@ -128,7 +132,30 @@ private:
     SoloButton solo;
     float level = 0;
     bool  isOn = true;
+    bool  selected = false;
     int   singer = 0;
+};
+
+/** The lead vocal in the editor's track list (select it to tune your own vocal). */
+class SourceRow : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit SourceRow (MateoChoirProcessor&);
+    ~SourceRow() override;
+    void tick();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override  { if (onSelect) onSelect(); }
+    void setSelected (bool s)                          { if (s != selected) { selected = s; repaint(); } }
+    std::function<void()> onSelect;
+
+private:
+    MateoChoirProcessor& proc;
+    LedButton power { col::source };
+    SoloButton solo;
+    std::unique_ptr<APVTS::ButtonAttachment> powerAtt, soloAtt;
+    float level = 0;
+    bool selected = true;
 };
 
 //==============================================================================
@@ -189,71 +216,6 @@ private:
     SectionState state;
     int currentBar = -1;
     bool playing = false;
-};
-
-//==============================================================================
-class PitchRoll : public juce::Component
-{
-public:
-    explicit PitchRoll (MateoChoirProcessor&);
-    void paint (juce::Graphics&) override;
-
-private:
-    MateoChoirProcessor& proc;
-    float centre = 62.0f;
-};
-
-//==============================================================================
-class Content : public juce::Component
-{
-public:
-    static constexpr int W = 1180, H = 760;
-
-    Content (MateoChoirProcessor&, FaceStore&);
-    ~Content() override;
-
-    void tick();
-    void paint (juce::Graphics&) override;
-    void resized() override;
-    void setEditorView (bool editor);
-
-private:
-    void detectKey();
-
-    MateoChoirProcessor& proc;
-    FaceStore& faces;
-
-    juce::Image woodLeft, woodRight, woodTop, woodBottom, panel;
-
-    SectionTabs tabs;
-    juce::TextButton mixerButton { "MIXER" }, editorButton { "EDITOR" };
-
-    ChannelStrip sourceStrip, choirStrip;
-    juce::OwnedArray<VoiceCard> cards;
-    juce::OwnedArray<VoiceRow> rows;
-    ChordLane chordLane;
-    PitchRoll roll;
-
-    Knob timing    { "TIMING", col::gold, false, 5 };
-    Knob variation { "VARIATION", col::gold };
-    Knob detune    { "DETUNE", col::gold };
-    Knob reverb    { "REVERB", col::gold };
-
-    juce::ComboBox keyBox, scaleBox, chordBox;
-    juce::TextButton detectButton { "DETECT KEY" };
-    Knob harmonize { "HARMONIZE", col::gold, true, 3 };
-    Knob smooth    { "SMOOTH", col::gold };
-
-    Knob vibrato   { "VIBRATO", col::gold };
-    Knob life      { "LIFE", col::gold };
-    Knob width     { "WIDTH", col::gold };
-
-    std::unique_ptr<APVTS::ComboBoxAttachment> keyAtt, scaleAtt, chordAtt;
-    std::unique_ptr<APVTS::SliderAttachment> harmonizeAtt, smoothAtt, vibratoAtt, lifeAtt, widthAtt;
-
-    bool editorView = false;
-    double lastBpm = -1;
-    int detectFlash = 0;
 };
 
 } // namespace mateo::ui

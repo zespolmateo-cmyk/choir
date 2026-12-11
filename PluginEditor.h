@@ -4,7 +4,7 @@
 #include "PluginProcessor.h"
 #include "MateoLookAndFeel.h"
 #include "FaceStore.h"
-#include "Components.h"
+#include "Content.h"
 
 class MateoChoirEditor : public juce::AudioProcessorEditor, private juce::Timer
 {

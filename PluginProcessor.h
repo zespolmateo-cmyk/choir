@@ -2,6 +2,8 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "ChoirEngine.h"
+#include "TakeManager.h"
+#include "TakePlayer.h"
 
 class MateoChoirProcessor : public juce::AudioProcessor
 {
@@ -51,8 +53,14 @@ public:
     int  getActiveSection() const;
     void setActiveSection (int index);
 
-    mateo::ChoirEngine engine;
+    mateo::GlobalParams makeGlobalParams() const;
+    std::array<mateo::SectionState, mateo::kNumSections> getAllSections() const;
 
+    mateo::ChoirEngine engine;
+    mateo::TakeManager take { *this };
+
+    std::atomic<int64_t> playheadSample { 0 };
+    std::atomic<bool>   takeActive { false }, transferActive { false };
     std::atomic<double> hostBpm { 120.0 };
     std::atomic<bool>   hostPlaying { false };
     std::atomic<int>    midiChordMask { 0 };
@@ -64,9 +72,17 @@ private:
     mateo::SectionState audioSection;
 
     std::vector<float> monoBuffer, tempRight;
+    std::vector<float> dryL, dryR;
     std::array<std::vector<float>, 2> bypassRing;   // keeps the dry signal aligned with the reported latency
     int bypassPos = 0;
-    void pushBypass (const juce::AudioBuffer<float>& buffer, int numIn, bool readOut, juce::AudioBuffer<float>* out);
+    void delayDry (const juce::AudioBuffer<float>& buffer, int start, int n, int numIn, float* outL, float* outR);
+    void loadTakeState (const juce::XmlElement& root);
+
+    mateo::TakePlayer player;
+    std::shared_ptr<const mateo::RenderModel> audioModel;
+    std::array<mateo::SectionState, mateo::kNumSections> audioSections;
+    int64_t internalTime = 0;
+    bool wasUsingTake = false;
     std::array<bool, 128> heldNotes {};
     int latchedMask = 0;
 
@@ -83,6 +99,8 @@ private:
     std::atomic<float>* pSourceOn = nullptr;
     std::atomic<float>* pSourceSolo = nullptr;
     std::atomic<float>* pChoirVol = nullptr;
+    std::atomic<float>* pTakeOn = nullptr;
 
+    JUCE_DECLARE_WEAK_REFERENCEABLE (MateoChoirProcessor)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MateoChoirProcessor)
 };

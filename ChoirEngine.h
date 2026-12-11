@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
+#include "PitchDetector.h"
 
 namespace mateo
 {
@@ -198,11 +199,8 @@ private:
     int64_t nextHopAt = 0;
 
     // pitch analysis
-    int fftSize = 4096;
-    std::unique_ptr<juce::dsp::FFT> fft;
-    std::vector<juce::dsp::Complex<float>> ca, cb, cA, cB, cR;
-    std::vector<float> frame, prefix, dprime;
-    float fftScale = 1.0f;
+    PitchDetector detector;
+    std::vector<float> frame;
     float lastF0[3] { 0, 0, 0 };
     int   curMq = 60;
     bool  prevVoiced = false;

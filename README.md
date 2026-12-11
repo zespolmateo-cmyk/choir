@@ -19,7 +19,7 @@ Wtyczka, która z jednego wokalu robi chórek do 5 śpiewaków: harmonie zgodne 
 | **Chord Lane** (widok EDITOR) | 1–16 taktów akordów na sekcję, od wybranego taktu DAW, zsynchronizowane z tempem i pozycją projektu |
 | **ENSEMBLE** | **TIMING** (5 pozycji: Ahead … Behind), **VARIATION** (mikro-przesunięcia na każdej nucie), **DETUNE** (Off/Low/Medium/High), **REVERB** |
 | **PERFORMANCE** | **VIBRATO**, **LIFE** (auto-character: barwa i głośność każdego śpiewaka delikatnie „żyją”), **WIDTH** (szerokość stereo) |
-| **EDITOR** | podgląd wysokości na żywo: wokal (biały) i każdy głos w swoim kolorze, klawiatura, tonacja, akordy |
+| **EDITOR** | edytor nut jak w Melodyne: nuty („klocki”) 5 głosów i głównego wokalu na osi czasu projektu, do przesuwania, strojenia i cięcia (opis niżej) |
 | **MIDI** | w trybie MIDI In zagrane akordy ustawiają harmonię (zostają do następnego akordu) |
 | **Inne** | skalowanie okna 60–160%, podpowiedzi po najechaniu, bypass z kompensacją opóźnienia, pełny zapis w projekcie |
 
@@ -27,9 +27,30 @@ Wtyczka, która z jednego wokalu robi chórek do 5 śpiewaków: harmonie zgodne 
 
 - ReSing Choir to samodzielna aplikacja z modelami AI prawdziwych śpiewaków, które renderuje offline. **Mateo Choir to wtyczka VST3 działająca na żywo.** Głosy powstają z Twojego własnego wokalu (zmiana wysokości z zachowaniem formantów + barwa śpiewaka), więc nie zabrzmią jak zupełnie inna osoba tak przekonująco jak modele AI.
 - Najlepiej działa na czystym, suchym, jednogłosowym wokalu (bez pogłosu i dubli).
-- Piano roll pokazuje głosy na żywo, ale nie rysujesz w nim nut ręcznie. Harmonię ustawiasz partią, tonacją, akordami i suwakiem HARMONIZE.
-- Zamiast eksportu stemów: daj **S** na jednym głosie, wyłącz SOURCE i zbounce’uj ścieżkę w DAW.
+- Żeby edytować nuty, wokal trzeba raz przetransferować (TRANSFER + odtworzenie utworu), tak jak w Melodyne użytym jako zwykła wtyczka. Wersji z ARA (bez transferu) na razie nie ma.
 - Opóźnienie to ok. 100 ms. DAW kompensuje je automatycznie, ale wtyczka jest do miksu, nie do odsłuchu podczas nagrywania.
+
+## Edycja nut i strojenie (EDITOR, działa jak Melodyne)
+
+1. Wstaw Mateo Choir na ścieżkę z wokalem i ustaw kursor przed początkiem wokalu.
+2. W widoku **EDITOR** kliknij **TRANSFER** (zacznie migać), puść utwór w DAW i zatrzymaj, kiedy wokal się skończy. Przycisk sam się wyłączy.
+3. Po krótkiej analizie każdy głos i **LEAD VOCAL** (Twój wokal) mają nuty. Kliknij ścieżkę na liście po lewej albo nutę w edytorze, żeby ją edytować.
+4. Narzędzia:
+   - **MAIN**: przeciąganie w górę i w dół (po siatce), w lewo i w prawo, rozciąganie końcówek. Dwuklik stawia nutę na siatce.
+   - **PITCH**: dostrajanie w centach (Shift = po siatce). Dwuklik ustawia nutę równo na półtonie.
+   - **MOD**: ilość vibrato (0–200%). Dwuklik przełącza 0 / 100%.
+   - **DRIFT**: pływanie dźwięku w nucie (0 = prosto). Dwuklik przełącza 0 / 100%.
+   - **FORMANT**: barwa bez zmiany wysokości. **AMP**: głośność nuty, dwuklik wycisza nutę.
+   - **SPLIT**: kliknięcie tnie nutę na dwie.
+5. **Grid** (Scale / Chromatic / Off) i **Time** (Bar / Beat / 1/8 / 1/16) ustawiają siatkę. **CORRECT PITCH** to makro z dwoma suwakami (Pitch centre i Pitch drift) dla zaznaczonych nut albo całej ścieżki.
+6. Klawiatura: Delete wycisza, strzałki zmieniają o półton (Shift o oktawę, Alt o 10 centów), Ctrl+Z / Ctrl+Y cofają i ponawiają, Ctrl+A zaznacza wszystko. Prawy klik na nucie otwiera menu.
+7. Przewijanie: kółko myszy przesuwa w górę i w dół, Shift + kółko w lewo i w prawo, Ctrl + kółko powiększa czas, Alt + kółko powiększa wysokość. **FOLLOW** przewija za kursorem DAW.
+8. Nuty edytowane ręcznie zostają, gdy zmienisz tonację, akordy albo partie. Pozostałe nuty przeliczają się same. **RESET** przywraca nuty wygenerowane.
+9. **PLAY EDITS** włączone: chór gra Twoje nuty. Wyłączone: chór śpiewa na żywo za wokalem, bez transferu.
+10. **EXPORT** zapisuje każdy głos, nastrojony wokal i zmiks chóru do plików WAV (folder `Dokumenty\Mateo Choir\Exports`). Przyciskiem **DRAG** przeciągniesz je do DAW. Ustaw je na samym początku projektu (0:00).
+
+Przetransferowany wokal jest zapisany w `%APPDATA%\Mateo\Mateo Choir\Takes`, a edycje w projekcie DAW. Nie kasuj tego folderu, jeśli chcesz wrócić do starych projektów.
+Jeśli zmienisz wokal w DAW po transferze, zrób TRANSFER jeszcze raz.
 
 ## Budowanie przez GitHub (tak jak poprzednie wtyczki Mateo)
 
@@ -56,7 +77,9 @@ Wtyczka, która z jednego wokalu robi chórek do 5 śpiewaków: harmonie zgodne 
 
 ## Struktura projektu
 
-- `Source/ChoirEngine.*` – DSP: detekcja wysokości (YIN), PSOLA z formantami, silnik harmonii, humanizacja, pogłos
+- `Source/ChoirEngine.*`, `Source/PitchDetector.*` – DSP na żywo: detekcja wysokości (YIN), PSOLA z formantami, silnik harmonii, humanizacja, pogłos
+- `Source/Take.*`, `Source/TakePlayer.*`, `Source/TakeManager.*` – transfer, analiza nut, edycja, odtwarzanie edytowanych nut, eksport, zapis
+- `Source/NoteEditor.*`, `Source/Content.*` – edytor nut i główny układ okna
 - `Source/PluginProcessor.*` – parametry, sekcje, MIDI, transport DAW, zapis stanu
 - `Source/PluginEditor.*`, `Source/Components.*`, `Source/MateoLookAndFeel.*` – interfejs w stylu Mateo
 - `Source/FaceStore.*` – zdjęcia śpiewaków (wbudowane, pobierane, własne)

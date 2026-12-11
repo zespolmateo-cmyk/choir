@@ -10,36 +10,8 @@ namespace
     const float kRotStart = MathConstants<float>::pi * 1.25f;
     const float kRotEnd   = MathConstants<float>::pi * 2.75f;
 
-    bool uiInScale (int note, int key, int scale)
-    {
-        static const int scales[kNumScales][7] =
-        {
-            { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 8, 11 }, { 0, 2, 3, 5, 7, 9, 10 },
-            { 0, 2, 4, 5, 7, 9, 10 }, { 0, 1, 3, 5, 7, 8, 10 }, { 0, 2, 4, 6, 7, 9, 11 }
-        };
-        const int rel = (((note - key) % 12) + 12) % 12;
-        for (int i : scales[jlimit (0, kNumScales - 1, scale)])
-            if (i == rel) return true;
-        return false;
-    }
 
-    String noteName (int midi)
-    {
-        return String (keyName (midi)) + String (midi / 12 - 1);
-    }
 
-    String chordNameFromMask (int mask)
-    {
-        if (mask == 0) return "-";
-        for (int root = 0; root < 12; ++root)
-            for (int type = 0; type < kNumChordTypes; ++type)
-                if (chordMaskFromCode (root * 16 + type) == mask)
-                    return chordLabel (root * 16 + type);
-        StringArray notes;
-        for (int pc = 0; pc < 12; ++pc)
-            if ((mask >> pc) & 1) notes.add (keyName (pc));
-        return notes.joinIntoString (" ");
-    }
 }
 
 //==============================================================================
@@ -406,6 +378,11 @@ void VoiceCard::resized()
 }
 
 //==============================================================================
+VoiceRow::~VoiceRow()
+{
+    for (auto* c : getChildren()) c->removeMouseListener (this);
+}
+
 VoiceRow::VoiceRow (MateoChoirProcessor& p, FaceStore& fs, int idx)
     : VoiceEditorBase (p, idx), face (fs, accent, true)
 {
@@ -418,6 +395,8 @@ VoiceRow::VoiceRow (MateoChoirProcessor& p, FaceStore& fs, int idx)
     solo.onClick  = [this] { const bool s = solo.getToggleState(); edit ([s] (VoiceState& v) { v.solo = s; }); };
     addAndMakeVisible (power);
     addAndMakeVisible (solo);
+    for (auto* c : getChildren()) c->addMouseListener (this, true);
+    setTooltip ("Click to edit this voice's notes");
 }
 
 void VoiceRow::refresh (const SectionState& sec)
@@ -453,19 +432,92 @@ void VoiceRow::paint (Graphics& g)
 {
     auto b = getLocalBounds().toFloat();
     drawInset (g, b, 8.0f);
+    if (selected)
+    {
+        g.setColour (accent.withAlpha (0.16f));
+        g.fillRoundedRectangle (b.reduced (1.0f), 8.0f);
+        g.setColour (accent);
+        g.drawRoundedRectangle (b.reduced (1.0f), 8.0f, 2.0f);
+    }
     g.setColour (accent.withAlpha (isOn ? 0.9f : 0.3f));
     g.fillRoundedRectangle (b.getX() + 1.0f, b.getY() + 10.0f, 3.0f, b.getHeight() - 20.0f, 1.5f);
-    drawMeter (g, { 92.0f, b.getBottom() - 14.0f, b.getWidth() - 102.0f, 6.0f }, isOn ? level : 0.0f, accent, false);
+    drawMeter (g, { 80.0f, b.getBottom() - 10.0f, b.getWidth() - 90.0f, 5.0f }, isOn ? level : 0.0f, accent, false);
 }
 
 void VoiceRow::resized()
 {
-    face.setBounds (10, 6, getHeight() - 12, getHeight() - 12);
-    const int x = 92;
-    singerButton.setBounds (x, 7, 110, 24);
-    power.setBounds (getWidth() - 56, 6, 26, 26);
-    solo.setBounds (getWidth() - 28, 8, 22, 22);
-    partBox.setBounds (x, 36, getWidth() - x - 10, 24);
+    face.setBounds (8, 6, getHeight() - 12, getHeight() - 12);
+    const int x = 80;
+    singerButton.setBounds (x, 6, 104, 22);
+    power.setBounds (getWidth() - 54, 5, 24, 24);
+    solo.setBounds (getWidth() - 28, 6, 22, 22);
+    partBox.setBounds (x, 32, getWidth() - x - 8, 22);
+}
+
+//==============================================================================
+SourceRow::SourceRow (MateoChoirProcessor& p) : proc (p)
+{
+    addAndMakeVisible (power);
+    addAndMakeVisible (solo);
+    powerAtt = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, "sourceOn", power);
+    soloAtt = std::make_unique<APVTS::ButtonAttachment> (proc.apvts, "sourceSolo", solo);
+    for (auto* c : getChildren()) c->addMouseListener (this, true);
+    setTooltip ("Click to tune your lead vocal (like Melodyne)");
+}
+
+SourceRow::~SourceRow()
+{
+    for (auto* c : getChildren()) c->removeMouseListener (this);
+}
+
+void SourceRow::tick()
+{
+    const float l = proc.engine.display.sourceLevel.load();
+    if (std::abs (l - level) > 0.001f) { level = l; repaint(); }
+}
+
+void SourceRow::paint (Graphics& g)
+{
+    auto b = getLocalBounds().toFloat();
+    drawInset (g, b, 8.0f);
+    const auto c = col::source;
+    if (selected)
+    {
+        g.setColour (c.withAlpha (0.12f));
+        g.fillRoundedRectangle (b.reduced (1.0f), 8.0f);
+        g.setColour (c);
+        g.drawRoundedRectangle (b.reduced (1.0f), 8.0f, 2.0f);
+    }
+
+    // microphone icon
+    const auto icon = Rectangle<float> (8.0f, 6.0f, b.getHeight() - 12.0f, b.getHeight() - 12.0f);
+    ColourGradient bg (Colour (0xff3a0c10), icon.getX(), icon.getY(), Colour (0xff1c0507), icon.getX(), icon.getBottom(), false);
+    g.setGradientFill (bg);
+    g.fillRoundedRectangle (icon, 7.0f);
+    g.setColour (c.withAlpha (0.8f));
+    g.drawRoundedRectangle (icon.reduced (1.0f), 7.0f, 1.5f);
+    const auto mc = icon.getCentre();
+    const float s = icon.getWidth();
+    g.fillRoundedRectangle (mc.x - s * 0.12f, icon.getY() + s * 0.16f, s * 0.24f, s * 0.40f, s * 0.12f);
+    Path cup;
+    cup.addCentredArc (mc.x, icon.getY() + s * 0.42f, s * 0.2f, s * 0.2f, 0.0f, MathConstants<float>::halfPi, MathConstants<float>::pi * 1.5f, true);
+    g.strokePath (cup, PathStrokeType (2.0f));
+    g.drawLine (mc.x, icon.getY() + s * 0.62f, mc.x, icon.getY() + s * 0.78f, 2.0f);
+    g.drawLine (mc.x - s * 0.13f, icon.getY() + s * 0.78f, mc.x + s * 0.13f, icon.getY() + s * 0.78f, 2.0f);
+
+    g.setColour (col::text);
+    g.setFont (font (13.0f, true));
+    g.drawText ("LEAD VOCAL", 80, 6, 120, 22, Justification::centredLeft, false);
+    g.setColour (col::textDim);
+    g.setFont (font (10.5f, true));
+    g.drawText ("your voice - tune it here", 80, 32, 160, 20, Justification::centredLeft, false);
+    drawMeter (g, { 80.0f, b.getBottom() - 10.0f, b.getWidth() - 90.0f, 5.0f }, level, c, false);
+}
+
+void SourceRow::resized()
+{
+    power.setBounds (getWidth() - 54, 5, 24, 24);
+    solo.setBounds (getWidth() - 28, 6, 22, 22);
 }
 
 //==============================================================================
@@ -776,492 +828,6 @@ void ChordLane::mouseUp (const MouseEvent& e)
         });
         return;
     }
-}
-
-//==============================================================================
-PitchRoll::PitchRoll (MateoChoirProcessor& p) : proc (p) {}
-
-void PitchRoll::paint (Graphics& g)
-{
-    const auto bounds = getLocalBounds().toFloat();
-    drawInset (g, bounds, 8.0f);
-    auto area = bounds.reduced (4.0f);
-    auto keys = area.removeFromLeft (46.0f);
-
-    auto& d = proc.engine.display;
-    const int64_t write = d.writeHop.load();
-    const float hopSec = jmax (0.001f, d.hopSeconds.load());
-    const int visible = jmin (kHistSize - 64, (int) (7.0f / hopSec));
-    const int key = (int) proc.apvts.getRawParameterValue ("key")->load();
-    const int scale = (int) proc.apvts.getRawParameterValue ("scale")->load();
-
-    // follow the singer: centre the view on the recent median pitch
-    if (write >= 0)
-    {
-        std::vector<float> recent;
-        for (int64_t h = write; h > write - 400 && h >= 0; --h)
-        {
-            const float v = d.source[(size_t) (h % kHistSize)].load();
-            if (! std::isnan (v)) recent.push_back (v);
-        }
-        if (recent.size() > 10)
-        {
-            std::nth_element (recent.begin(), recent.begin() + (long) recent.size() / 2, recent.end());
-            centre += (recent[recent.size() / 2] - centre) * 0.08f;
-        }
-    }
-
-    const float range = 30.0f;
-    const float lo = centre - range * 0.5f;
-    auto yOf = [&] (float note) { return area.getBottom() - (note - lo) / range * area.getHeight(); };
-    const float rowH = area.getHeight() / range;
-
-    {
-        Graphics::ScopedSaveState ss (g);
-        g.reduceClipRegion (area.toNearestInt());
-        for (int n = (int) std::floor (lo) - 1; n <= (int) std::ceil (lo + range) + 1; ++n)
-        {
-            const float y0 = yOf ((float) n + 0.5f), y1 = yOf ((float) n - 0.5f);
-            g.setColour (uiInScale (n, key, scale) ? Colours::white.withAlpha (0.05f) : Colours::black.withAlpha (0.18f));
-            g.fillRect (area.getX(), y0, area.getWidth(), y1 - y0);
-            g.setColour (Colours::black.withAlpha (((n - key) % 12 + 12) % 12 == 0 ? 0.5f : 0.22f));
-            g.drawHorizontalLine ((int) y1, area.getX(), area.getRight());
-        }
-
-        // one vertical line per second
-        const float pxPerHop = area.getWidth() / (float) visible;
-        if (write >= 0)
-        {
-            const int perSec = jmax (1, (int) std::lround (1.0f / hopSec));
-            for (int64_t h = write - (write % perSec); h > write - visible; h -= perSec)
-            {
-                const float x = area.getRight() - (float) (write - h) * pxPerHop;
-                g.setColour (Colours::white.withAlpha (0.06f));
-                g.drawVerticalLine ((int) x, area.getY(), area.getBottom());
-            }
-        }
-
-        const auto sec = proc.getSection (proc.getActiveSection());
-        auto xOf = [&] (int64_t h) { return area.getRight() - (float) (write - h) * pxPerHop; };
-
-        if (write >= 0)
-        {
-            const int64_t first = jmax ((int64_t) 0, write - visible + 1);
-
-            for (int v = kNumVoices - 1; v >= 0; --v)
-            {
-                if (! sec.voices[(size_t) v].on) continue;
-                const auto accent = col::voice (v);
-                auto& hist = d.voice[(size_t) v];
-
-                // note blocks
-                int64_t runStart = -1; int runNote = 0;
-                auto flush = [&] (int64_t endHop)
-                {
-                    if (runStart < 0) return;
-                    const float x0 = xOf (runStart), x1 = xOf (endHop) + pxPerHop;
-                    Rectangle<float> r (x0, yOf ((float) runNote) - rowH * 0.42f, jmax (2.0f, x1 - x0), rowH * 0.84f);
-                    g.setColour (accent.withAlpha (0.30f));
-                    g.fillRoundedRectangle (r, 3.0f);
-                    g.setColour (accent.withAlpha (0.85f));
-                    g.drawRoundedRectangle (r, 3.0f, 1.2f);
-                    runStart = -1;
-                };
-                for (int64_t h = first; h <= write; ++h)
-                {
-                    const float val = hist[(size_t) (h % kHistSize)].load();
-                    if (std::isnan (val)) { flush (h - 1); continue; }
-                    const int n = (int) std::lround (val);
-                    if (runStart >= 0 && n != runNote) flush (h - 1);
-                    if (runStart < 0) { runStart = h; runNote = n; }
-                }
-                flush (write);
-
-                // pitch curve
-                Path p; bool started = false;
-                for (int64_t h = first; h <= write; ++h)
-                {
-                    const float val = hist[(size_t) (h % kHistSize)].load();
-                    if (std::isnan (val)) { started = false; continue; }
-                    const Point<float> pt (xOf (h), yOf (val));
-                    if (! started) { p.startNewSubPath (pt); started = true; } else p.lineTo (pt);
-                }
-                g.setColour (accent.withAlpha (0.25f));
-                g.strokePath (p, PathStrokeType (4.0f, PathStrokeType::curved, PathStrokeType::rounded));
-                g.setColour (accent);
-                g.strokePath (p, PathStrokeType (1.6f, PathStrokeType::curved, PathStrokeType::rounded));
-            }
-
-            Path src; bool started = false;
-            for (int64_t h = first; h <= write; ++h)
-            {
-                const float val = d.source[(size_t) (h % kHistSize)].load();
-                if (std::isnan (val)) { started = false; continue; }
-                const Point<float> pt (xOf (h), yOf (val));
-                if (! started) { src.startNewSubPath (pt); started = true; } else src.lineTo (pt);
-            }
-            g.setColour (Colours::black.withAlpha (0.4f));
-            g.strokePath (src, PathStrokeType (3.5f, PathStrokeType::curved, PathStrokeType::rounded));
-            g.setColour (col::source);
-            g.strokePath (src, PathStrokeType (2.0f, PathStrokeType::curved, PathStrokeType::rounded));
-        }
-
-        g.setColour (col::gold.withAlpha (0.8f));
-        g.drawVerticalLine ((int) area.getRight() - 2, area.getY(), area.getBottom());
-
-        if (write < 0)
-        {
-            g.setColour (col::textDim.withAlpha (0.7f));
-            g.setFont (font (15.0f, true));
-            g.drawText ("Play your vocal - the source pitch (white) and every voice appear here live",
-                        area, Justification::centred, false);
-        }
-    }
-
-    // keyboard
-    {
-        Graphics::ScopedSaveState ss (g);
-        g.reduceClipRegion (keys.toNearestInt());
-        for (int n = (int) std::floor (lo) - 1; n <= (int) std::ceil (lo + range) + 1; ++n)
-        {
-            const float y0 = yOf ((float) n + 0.5f), y1 = yOf ((float) n - 0.5f);
-            const int pc = ((n % 12) + 12) % 12;
-            const bool black = pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
-            g.setColour (black ? Colour (0xff1a1a1a) : Colour (0xffeee8e2));
-            g.fillRect (keys.getX(), y0, black ? keys.getWidth() * 0.62f : keys.getWidth(), y1 - y0);
-            g.setColour (Colours::black.withAlpha (0.35f));
-            g.drawHorizontalLine ((int) y1, keys.getX(), keys.getRight());
-            if (pc == 0)
-            {
-                g.setColour (Colour (0xff5a0a10));
-                g.setFont (font (10.0f, true));
-                g.drawText (noteName (n), Rectangle<float> (keys.getX(), y0, keys.getWidth() - 3.0f, y1 - y0), Justification::centredRight, false);
-            }
-        }
-    }
-
-    // legend
-    g.setFont (font (11.0f, true));
-    g.setColour (col::textDim);
-    g.drawText ("LIVE PITCH  -  chord now: " + chordNameFromMask (d.chordMask.load()),
-                Rectangle<float> (area.getX() + 8.0f, area.getY() + 4.0f, 360.0f, 16.0f), Justification::centredLeft, false);
-}
-
-//==============================================================================
-Content::Content (MateoChoirProcessor& p, FaceStore& f)
-    : proc (p), faces (f), tabs (p),
-      sourceStrip (p, "SOURCE", "sourceVol", "sourceOn", "sourceSolo", col::source, false),
-      choirStrip (p, "CHOIR", "choirVol", {}, {}, col::gold, true),
-      chordLane (p), roll (p)
-{
-    woodLeft   = makeWood (24, H, false, 3);
-    woodRight  = makeWood (24, H, false, 9);
-    woodTop    = makeWood (W - 48, 12, true, 4);
-    woodBottom = makeWood (W - 48, 12, true, 6);
-    panel      = makePanel (W - 48, H - 24);
-
-    addAndMakeVisible (tabs);
-
-    for (auto* b : { &mixerButton, &editorButton })
-    {
-        b->setClickingTogglesState (false);
-        b->setColour (TextButton::buttonOnColourId, col::gold);
-        addAndMakeVisible (b);
-    }
-    mixerButton.onClick  = [this] { setEditorView (false); };
-    editorButton.onClick = [this] { setEditorView (true); };
-
-    addAndMakeVisible (sourceStrip);
-    addAndMakeVisible (choirStrip);
-    for (int v = 0; v < kNumVoices; ++v)
-    {
-        addAndMakeVisible (cards.add (new VoiceCard (p, f, v)));
-        addChildComponent (rows.add (new VoiceRow (p, f, v)));
-    }
-    addChildComponent (chordLane);
-    addChildComponent (roll);
-
-    // ---- ensemble (per section)
-    timing.slider.setRange (0, 4, 1);
-    timing.format = [] (double v) { static const char* n[] = { "AHEAD", "SLIGHTLY AHEAD", "BALANCED", "SLIGHTLY BEHIND", "BEHIND" }; return String (n[jlimit (0, 4, (int) v)]); };
-    timing.slider.setDoubleClickReturnValue (true, 2);
-    timing.slider.setTooltip ("Timing: where the choir sits against your lead - ahead, balanced or behind");
-    timing.onChange = [this] (double v) { proc.editSection (proc.getActiveSection(), [v] (SectionState& s) { s.timing = (int) v; }); };
-
-    auto setupPct = [this] (Knob& k, double def, const String& tip, std::function<void (SectionState&, float)> setter)
-    {
-        k.slider.setRange (0.0, 1.0, 0.001);
-        k.slider.setDoubleClickReturnValue (true, def);
-        k.format = [] (double v) { return String (roundToInt (v * 100)) + " %"; };
-        k.slider.setTooltip (tip);
-        k.onChange = [this, setter] (double v) { proc.editSection (proc.getActiveSection(), [&] (SectionState& s) { setter (s, (float) v); }); };
-    };
-    setupPct (variation, 0.35, "Variation: natural micro-timing differences on every note onset",
-              [] (SectionState& s, float v) { s.variation = v; });
-    setupPct (detune, 0.30, "Detune: pitch spread between singers (low / medium / high)",
-              [] (SectionState& s, float v) { s.detune = v; });
-    setupPct (reverb, 0.25, "Reverb: ensemble room on the choir",
-              [] (SectionState& s, float v) { s.reverb = v; });
-    detune.format = [] (double v) { return String (v < 0.02 ? "OFF" : (v < 0.34 ? "LOW " : (v < 0.67 ? "MEDIUM " : "HIGH "))) + (v < 0.02 ? String() : String (roundToInt (v * 14)) + " ct"); };
-
-    for (auto* k : { &timing, &variation, &detune, &reverb, &harmonize, &smooth, &vibrato, &life, &width })
-        addAndMakeVisible (k);
-
-    // ---- harmony engine (automatable)
-    for (int i = 0; i < 12; ++i) keyBox.addItem (keyName (i), i + 1);
-    for (int i = 0; i < kNumScales; ++i) scaleBox.addItem (scaleName (i), i + 1);
-    chordBox.addItem ("Chord Lane", 1);
-    chordBox.addItem ("MIDI In", 2);
-    chordBox.addItem ("Key Only", 3);
-    keyBox.setTooltip ("Key of the song");
-    scaleBox.setTooltip ("Scale used for in-tune voices and scale harmonies");
-    chordBox.setTooltip ("Where chords come from: the Chord Lane, MIDI notes sent to the plugin, or only the key");
-    for (auto* c : { &keyBox, &scaleBox, &chordBox })
-    {
-        c->setJustificationType (Justification::centred);
-        addAndMakeVisible (c);
-    }
-    keyAtt   = std::make_unique<APVTS::ComboBoxAttachment> (proc.apvts, "key", keyBox);
-    scaleAtt = std::make_unique<APVTS::ComboBoxAttachment> (proc.apvts, "scale", scaleBox);
-    chordAtt = std::make_unique<APVTS::ComboBoxAttachment> (proc.apvts, "chordSource", chordBox);
-
-    detectButton.setColour (TextButton::buttonOnColourId, col::gold);
-    detectButton.setTooltip ("Guess the key from the last ~45 s of your vocal");
-    detectButton.onClick = [this] { detectKey(); };
-    addAndMakeVisible (detectButton);
-
-    harmonizeAtt = std::make_unique<APVTS::SliderAttachment> (proc.apvts, "harmonize", harmonize.slider);
-    smoothAtt    = std::make_unique<APVTS::SliderAttachment> (proc.apvts, "smooth", smooth.slider);
-    vibratoAtt   = std::make_unique<APVTS::SliderAttachment> (proc.apvts, "vibrato", vibrato.slider);
-    lifeAtt      = std::make_unique<APVTS::SliderAttachment> (proc.apvts, "life", life.slider);
-    widthAtt     = std::make_unique<APVTS::SliderAttachment> (proc.apvts, "width", width.slider);
-    harmonize.slider.setTooltip ("Harmonize: CHORD = voices land on chord tones, MELODY = voices move in parallel with your line");
-    smooth.slider.setTooltip ("Smooth: how gently voices glide between notes");
-    vibrato.slider.setTooltip ("Vibrato added to the choir voices");
-    life.slider.setTooltip ("Life (auto-character): slowly varies each singer's tone and level so the stack never sounds mechanical");
-    width.slider.setTooltip ("Stereo width of the choir");
-
-    setEditorView (false);
-}
-
-Content::~Content() = default;
-
-void Content::setEditorView (bool e)
-{
-    editorView = e;
-    mixerButton.setToggleState (! e, dontSendNotification);
-    editorButton.setToggleState (e, dontSendNotification);
-    sourceStrip.setVisible (! e);
-    choirStrip.setVisible (! e);
-    for (auto* c : cards) c->setVisible (! e);
-    for (auto* r : rows) r->setVisible (e);
-    chordLane.setVisible (e);
-    roll.setVisible (e);
-    repaint();
-}
-
-void Content::detectKey()
-{
-    static const float major[12] = { 6.35f, 2.23f, 3.48f, 2.33f, 4.38f, 4.09f, 2.52f, 5.19f, 2.39f, 3.66f, 2.29f, 2.88f };
-    static const float minor[12] = { 6.33f, 2.68f, 3.52f, 5.38f, 2.60f, 3.53f, 2.54f, 4.75f, 3.98f, 2.69f, 3.34f, 3.17f };
-
-    float w[12], total = 0;
-    for (int i = 0; i < 12; ++i) { w[i] = proc.engine.display.pcWeight[(size_t) i].load(); total += w[i]; }
-    if (total < 1.0f)
-    {
-        detectButton.setButtonText ("SING FIRST...");
-        detectFlash = 60;
-        return;
-    }
-
-    auto corr = [&] (const float* prof, int root)
-    {
-        float mw = total / 12.0f, mp = 0;
-        for (int i = 0; i < 12; ++i) mp += prof[i];
-        mp /= 12.0f;
-        float num = 0, dw = 0, dp = 0;
-        for (int i = 0; i < 12; ++i)
-        {
-            const float a = w[(i + root) % 12] - mw, b = prof[i] - mp;
-            num += a * b; dw += a * a; dp += b * b;
-        }
-        return num / std::sqrt (jmax (1.0e-9f, dw * dp));
-    };
-
-    float best = -2.0f; int bestKey = 0, bestScale = 0;
-    for (int root = 0; root < 12; ++root)
-    {
-        const float cM = corr (major, root), cm = corr (minor, root);
-        if (cM > best) { best = cM; bestKey = root; bestScale = 0; }
-        if (cm > best) { best = cm; bestKey = root; bestScale = 1; }
-    }
-
-    auto setParam = [this] (const char* id, int index)
-    {
-        if (auto* prm = proc.apvts.getParameter (id))
-        {
-            prm->beginChangeGesture();
-            prm->setValueNotifyingHost (prm->convertTo0to1 ((float) index));
-            prm->endChangeGesture();
-        }
-    };
-    setParam ("key", bestKey);
-    setParam ("scale", bestScale);
-    detectButton.setButtonText (String (keyName (bestKey)) + " " + scaleName (bestScale));
-    detectFlash = 90;
-}
-
-void Content::tick()
-{
-    tabs.tick();
-    const auto sec = proc.getSection (proc.getActiveSection());
-
-    if (editorView)
-    {
-        for (auto* r : rows) { r->refresh (sec); r->tick(); }
-        chordLane.tick();
-        roll.repaint();
-    }
-    else
-    {
-        for (auto* c : cards) { c->refresh (sec); c->tick(); }
-        sourceStrip.tick();
-        choirStrip.tick();
-    }
-
-    timing.setValueQuiet (sec.timing);
-    variation.setValueQuiet (sec.variation);
-    detune.setValueQuiet (sec.detune);
-    reverb.setValueQuiet (sec.reverb);
-
-    if (detectFlash > 0 && --detectFlash == 0)
-        detectButton.setButtonText ("DETECT KEY");
-
-    const double bpm = proc.hostBpm.load();
-    if (std::abs (bpm - lastBpm) > 0.01)
-    {
-        lastBpm = bpm;
-        repaint (975, 50, 170, 34);
-    }
-}
-
-void Content::paint (Graphics& g)
-{
-    g.drawImageAt (woodLeft, 0, 0);
-    g.drawImageAt (woodRight, W - 24, 0);
-    g.drawImageAt (woodTop, 24, 0);
-    g.drawImageAt (woodBottom, 24, H - 12);
-    g.drawImageAt (panel, 24, 12);
-
-    // panel edge shading
-    g.setColour (Colours::black.withAlpha (0.45f));
-    g.drawRect (24, 12, W - 48, H - 24, 2);
-    g.setColour (Colours::white.withAlpha (0.12f));
-    g.drawHorizontalLine (14, 26.0f, (float) W - 26.0f);
-
-    drawScrew (g, { 38.0f, 26.0f }, 6.0f, 0.6f);
-    drawScrew (g, { (float) W - 38.0f, 26.0f }, 6.0f, 2.1f);
-    drawScrew (g, { 38.0f, (float) H - 21.0f }, 6.0f, 1.3f);
-    drawScrew (g, { (float) W - 38.0f, (float) H - 21.0f }, 6.0f, 0.2f);
-
-    // header
-    drawMLogo (g, { 86.0f, 49.0f }, 25.0f);
-    g.setColour (Colours::black.withAlpha (0.35f));
-    g.setFont (font (30.0f, true));
-    g.drawText ("MATEO", 122, 24, 200, 32, Justification::centredLeft, false);
-    g.setColour (col::text);
-    g.drawText ("MATEO", 121, 22, 200, 32, Justification::centredLeft, false);
-    g.setColour (col::gold);
-    g.setFont (Font (FontOptions (30.0f)).withExtraKerningFactor (0.08f));
-    g.drawText ("CHOIR", 228, 22, 120, 32, Justification::centredLeft, false);
-    g.setColour (col::textDim);
-    g.setFont (Font (FontOptions (10.5f, Font::bold)).withExtraKerningFactor (0.25f));
-    g.drawText ("VOCAL ENSEMBLE  -  5 SINGERS", 122, 54, 240, 14, Justification::centredLeft, false);
-
-    // BPM / host
-    g.setColour (col::textDim);
-    g.setFont (font (10.0f, true));
-    g.drawText ("TEMPO", 984, 52, 60, 12, Justification::centredLeft, false);
-    g.setColour (col::text);
-    g.setFont (font (16.0f, true));
-    g.drawText (String (lastBpm, 1) + " BPM", 984, 63, 150, 18, Justification::centredLeft, false);
-
-    if (editorView)
-    {
-        auto keyRow = Rectangle<float> (306.0f, 92.0f, 838.0f, 26.0f);
-        drawInset (g, keyRow, 6.0f);
-        const int key = (int) proc.apvts.getRawParameterValue ("key")->load();
-        const int scale = (int) proc.apvts.getRawParameterValue ("scale")->load();
-        g.setColour (col::textDim);
-        g.setFont (font (12.0f, true));
-        g.drawText ("KEY", keyRow.withTrimmedLeft (10.0f), Justification::centredLeft, false);
-        g.setColour (col::text);
-        g.setFont (font (14.0f, true));
-        g.drawText (String (keyName (key)) + " " + scaleName (scale), keyRow, Justification::centred, false);
-        g.setColour (col::textDim);
-        g.setFont (font (11.0f, true));
-        g.drawText ("SECTION " + String::charToString ((juce_wchar) ('A' + proc.getActiveSection())) + "  " + proc.getSectionName (proc.getActiveSection()).toUpperCase(),
-                    keyRow.withTrimmedRight (10.0f), Justification::centredRight, false);
-    }
-
-    // bottom modules
-    auto module = [&] (Rectangle<float> r, const String& title)
-    {
-        drawInset (g, r, 10.0f);
-        g.setColour (col::textDim);
-        g.setFont (Font (FontOptions (11.0f, Font::bold)).withExtraKerningFactor (0.2f));
-        g.drawText (title, r.withHeight (22.0f).translated (0, 4), Justification::centred, false);
-        g.setColour (Colours::white.withAlpha (0.08f));
-        g.drawHorizontalLine ((int) r.getY() + 26, r.getX() + 20.0f, r.getRight() - 20.0f);
-    };
-    module ({ 36.0f, 552.0f, 372.0f, 172.0f }, "ENSEMBLE  -  SECTION " + String::charToString ((juce_wchar) ('A' + proc.getActiveSection())));
-    module ({ 418.0f, 552.0f, 404.0f, 172.0f }, "HARMONY ENGINE");
-    module ({ 832.0f, 552.0f, 312.0f, 172.0f }, "PERFORMANCE");
-
-    g.setColour (col::textDim);
-    g.setFont (font (10.0f, true));
-    g.drawText ("KEY", 432, 584, 60, 12, Justification::centredLeft, false);
-    g.drawText ("SCALE", 516, 584, 80, 12, Justification::centredLeft, false);
-    g.drawText ("CHORDS FROM", 432, 631, 120, 12, Justification::centredLeft, false);
-    g.drawText ("CHORD", 646, 692, 40, 12, Justification::centredLeft, false);
-    g.drawText ("MELODY", 700, 692, 50, 12, Justification::centredRight, false);
-}
-
-void Content::resized()
-{
-    tabs.setBounds (366, 24, 600, 50);
-    mixerButton.setBounds (982, 22, 72, 26);
-    editorButton.setBounds (1058, 22, 72, 26);
-
-    // mixer view
-    sourceStrip.setBounds (36, 92, 84, 450);
-    int x = 130;
-    for (auto* c : cards) { c->setBounds (x, 92, 176, 450); x += 186; }
-    choirStrip.setBounds (1060, 92, 84, 450);
-
-    // editor view
-    int y = 92;
-    for (auto* r : rows) { r->setBounds (36, y, 260, 84); y += 91; }
-    chordLane.setBounds (306, 124, 838, 44);
-    roll.setBounds (306, 174, 838, 368);
-
-    // bottom row
-    const int ky = 582, kw = 88, kh = 100;
-    timing.setBounds    (44, ky, kw, kh);
-    variation.setBounds (134, ky, kw, kh);
-    detune.setBounds    (224, ky, kw, kh);
-    reverb.setBounds    (314, ky, kw, kh);
-
-    keyBox.setBounds (432, 598, 74, 26);
-    scaleBox.setBounds (512, 598, 118, 26);
-    chordBox.setBounds (432, 645, 198, 26);
-    detectButton.setBounds (432, 680, 198, 28);
-    harmonize.setBounds (636, ky, 96, kh + 8);
-    smooth.setBounds (728, ky, 88, kh);
-
-    vibrato.setBounds (846, ky, kw, kh);
-    life.setBounds    (944, ky, kw, kh);
-    width.setBounds   (1042, ky, kw, kh);
 }
 
 } // namespace mateo::ui

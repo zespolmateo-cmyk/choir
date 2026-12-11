@@ -50,6 +50,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout MateoChoirProcessor::createL
                                                        NormalisableRange<float> (-60.0f, 6.0f, 0.0f, 2.5f), 0.0f,
                                                        AudioParameterFloatAttributes().withStringFromValueFunction (db)));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "sourceOn", 1 }, "Source On", true));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "takeOn", 1 }, "Play Edited Notes", true));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "sourceSolo", 1 }, "Source Solo", false));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "choirVol", 1 }, "Choir Volume",
                                                        NormalisableRange<float> (-60.0f, 6.0f, 0.0f, 2.5f), 0.0f,
@@ -87,6 +88,7 @@ MateoChoirProcessor::MateoChoirProcessor()
     pSourceOn   = apvts.getRawParameterValue ("sourceOn");
     pSourceSolo = apvts.getRawParameterValue ("sourceSolo");
     pChoirVol   = apvts.getRawParameterValue ("choirVol");
+    pTakeOn     = apvts.getRawParameterValue ("takeOn");
 
     audioSection = sections[0];
 }
@@ -105,31 +107,36 @@ void MateoChoirProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     const int block = juce::jmax (64, samplesPerBlock);
     monoBuffer.assign ((size_t) block, 0.0f);
     tempRight.assign ((size_t) block, 0.0f);
+    dryL.assign ((size_t) block, 0.0f);
+    dryR.assign ((size_t) block, 0.0f);
     engine.prepare (sampleRate, block);
+    player.prepare (sampleRate);
+    take.setSampleRate (sampleRate);
     setLatencySamples (engine.getLatencySamples());
     for (auto& r : bypassRing)
         r.assign ((size_t) juce::jmax (1, engine.getLatencySamples()), 0.0f);
     bypassPos = 0;
+    internalTime = 0;
+    wasUsingTake = false;
 }
 
-void MateoChoirProcessor::pushBypass (const juce::AudioBuffer<float>& buffer, int numIn, bool readOut, juce::AudioBuffer<float>* out)
+void MateoChoirProcessor::delayDry (const juce::AudioBuffer<float>& buffer, int start, int n, int numIn, float* outL, float* outR)
 {
     const int len = (int) bypassRing[0].size();
     if (len <= 0)
         return;
-    const int n = buffer.getNumSamples();
     for (int c = 0; c < 2; ++c)
     {
         const int src = juce::jmin (c, numIn - 1);
         auto& ring = bypassRing[(size_t) c];
+        float* out = c == 0 ? outL : outR;
         int pos = bypassPos;
         for (int i = 0; i < n; ++i)
         {
-            const float x = src >= 0 ? buffer.getSample (src, i) : 0.0f;
+            const float x = src >= 0 ? buffer.getSample (src, start + i) : 0.0f;
             const float delayed = ring[(size_t) pos];
             ring[(size_t) pos] = x;
-            if (readOut && out != nullptr && c < out->getNumChannels())
-                out->setSample (c, i, delayed);
+            if (out != nullptr) out[i] = delayed;
             if (++pos >= len) pos = 0;
         }
     }
@@ -138,9 +145,41 @@ void MateoChoirProcessor::pushBypass (const juce::AudioBuffer<float>& buffer, in
 
 void MateoChoirProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
-    pushBypass (buffer, getTotalNumInputChannels(), true, &buffer);
-    for (int c = 2; c < getTotalNumOutputChannels(); ++c)
+    const int numIn = getTotalNumInputChannels(), numOut = getTotalNumOutputChannels();
+    const int maxSlice = (int) dryL.size();
+    for (int pos = 0; pos < buffer.getNumSamples() && maxSlice > 0; pos += maxSlice)
+    {
+        const int n = juce::jmin (maxSlice, buffer.getNumSamples() - pos);
+        delayDry (buffer, pos, n, numIn, dryL.data(), dryR.data());
+        if (numOut > 0) std::copy (dryL.begin(), dryL.begin() + n, buffer.getWritePointer (0) + pos);
+        if (numOut > 1) std::copy (dryR.begin(), dryR.begin() + n, buffer.getWritePointer (1) + pos);
+    }
+    for (int c = 2; c < numOut; ++c)
         buffer.clear (c, 0, buffer.getNumSamples());
+}
+
+GlobalParams MateoChoirProcessor::makeGlobalParams() const
+{
+    GlobalParams gp;
+    gp.key         = (int) pKey->load();
+    gp.scale       = (int) pScale->load();
+    gp.chordSource = (int) pChordSrc->load();
+    gp.harmonize   = pHarmonize->load();
+    gp.smooth      = pSmooth->load();
+    gp.vibrato     = pVibrato->load();
+    gp.life        = pLife->load();
+    gp.width       = pWidth->load();
+    gp.sourceGain  = pSourceVol->load() <= -59.5f ? 0.0f : juce::Decibels::decibelsToGain (pSourceVol->load());
+    gp.choirGain   = pChoirVol->load()  <= -59.5f ? 0.0f : juce::Decibels::decibelsToGain (pChoirVol->load());
+    gp.sourceOn    = pSourceOn->load() > 0.5f;
+    gp.sourceSolo  = pSourceSolo->load() > 0.5f;
+    return gp;
+}
+
+std::array<SectionState, kNumSections> MateoChoirProcessor::getAllSections() const
+{
+    const juce::SpinLock::ScopedLockType sl (sectionLock);
+    return sections;
 }
 
 //==============================================================================
@@ -208,6 +247,8 @@ void MateoChoirProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     // ---- host transport
     HostInfo host;
+    int64_t hostTime = internalTime;
+    bool hasTime = false;
     if (auto* ph = getPlayHead())
     {
         if (auto pos = ph->getPosition())
@@ -216,34 +257,47 @@ void MateoChoirProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             if (auto ppq = pos->getPpqPosition()) { host.ppq = *ppq; host.hasPpq = true; }
             if (auto sig = pos->getTimeSignature())
                 host.beatsPerBar = sig->numerator * 4.0 / juce::jmax (1, sig->denominator);
+            if (auto ts = pos->getTimeInSamples()) { hostTime = *ts; hasTime = true; }
             host.playing = pos->getIsPlaying();
         }
     }
     hostBpm.store (host.bpm);
     hostPlaying.store (host.playing);
 
-    // ---- parameters
-    GlobalParams gp;
-    gp.key         = (int) pKey->load();
-    gp.scale       = (int) pScale->load();
-    gp.chordSource = (int) pChordSrc->load();
-    gp.harmonize   = pHarmonize->load();
-    gp.smooth      = pSmooth->load();
-    gp.vibrato     = pVibrato->load();
-    gp.life        = pLife->load();
-    gp.width       = pWidth->load();
-    gp.sourceGain  = pSourceVol->load() <= -59.5f ? 0.0f : juce::Decibels::decibelsToGain (pSourceVol->load());
-    gp.choirGain   = pChoirVol->load()  <= -59.5f ? 0.0f : juce::Decibels::decibelsToGain (pChoirVol->load());
-    gp.sourceOn    = pSourceOn->load() > 0.5f;
-    gp.sourceSolo  = pSourceSolo->load() > 0.5f;
+    const GlobalParams gp = makeGlobalParams();
 
     {
         const juce::SpinLock::ScopedTryLockType tl (sectionLock);
         if (tl.isLocked())
+        {
             audioSection = sections[(size_t) getActiveSection()];
+            audioSections = sections;
+        }
     }
 
-    pushBypass (buffer, numIn, false, nullptr);
+    {
+        std::shared_ptr<const RenderModel> m;
+        if (take.modelForAudio (m))
+            audioModel = std::move (m);
+    }
+
+    const int lat = getLatencySamples();
+    const bool transferring = take.armed.load() && host.playing;
+    const bool useTake = ! transferring && audioModel != nullptr && audioModel->length() > 0
+                         && pTakeOn->load() > 0.5f && std::abs (audioModel->sampleRate - getSampleRate()) < 1.0;
+    if (useTake && ! wasUsingTake) player.reset();
+    if (! useTake && wasUsingTake) engine.reset();
+    wasUsingTake = useTake;
+    takeActive.store (useTake);
+    transferActive.store (transferring);
+    playheadSample.store (hostTime - lat);
+
+    BlockInfo info;
+    info.bpm = host.bpm;
+    info.beatsPerBar = host.beatsPerBar;
+    info.hasPpq = host.hasPpq;
+    info.section = getActiveSection();
+    info.midiMask = latchedMask;
 
     // ---- audio, in slices that fit the prepared buffers
     const int maxSlice = (int) monoBuffer.size();
@@ -267,14 +321,30 @@ void MateoChoirProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             }
         }
 
+        if (transferring)
+        {
+            info.ppq = host.ppq + (double) pos / getSampleRate() * host.bpm / 60.0;
+            take.pushTransfer (hostTime + pos, monoBuffer.data(), n, info);
+        }
+
+        delayDry (buffer, pos, n, numIn, dryL.data(), dryR.data());
+
         float* outL = buffer.getWritePointer (0) + pos;
         float* outR = numOut > 1 ? buffer.getWritePointer (1) + pos : tempRight.data();
-        engine.process (monoBuffer.data(), outL, outR, n, host, gp, audioSection);
+
+        if (useTake)
+            player.process (*audioModel, hostTime + pos - lat, n, dryL.data(), dryR.data(), outL, outR,
+                            gp, audioSections, host.playing, &engine.display);
+        else
+            engine.process (monoBuffer.data(), outL, outR, n, host, gp, audioSection);
 
         if (numOut == 1)
             for (int i = 0; i < n; ++i)
                 outL[i] = 0.5f * (outL[i] + outR[i]);
     }
+
+    if (! hasTime)
+        internalTime += numSamples;
 
     for (int c = 2; c < numOut; ++c)
         buffer.clear (c, 0, numSamples);
@@ -316,6 +386,7 @@ void MateoChoirProcessor::getStateInformation (juce::MemoryBlock& destData)
             ve->setAttribute ("pan", v.pan);
         }
     }
+    take.saveState (root);
     copyXmlToBinary (root, destData);
 }
 
@@ -363,6 +434,19 @@ void MateoChoirProcessor::setStateInformation (const void* data, int sizeInBytes
             ++s;
         }
     }
+    loadTakeState (*root);
+}
+
+void MateoChoirProcessor::loadTakeState (const juce::XmlElement& root)
+{
+    if (juce::MessageManager::getInstance()->isThisTheMessageThread())
+    {
+        take.loadState (root);
+        return;
+    }
+    auto copy = std::make_shared<juce::XmlElement> (root);
+    juce::WeakReference<MateoChoirProcessor> weak (this);
+    juce::MessageManager::callAsync ([weak, copy] { if (auto* p = weak.get()) p->take.loadState (*copy); });
 }
 
 juce::AudioProcessorEditor* MateoChoirProcessor::createEditor()
