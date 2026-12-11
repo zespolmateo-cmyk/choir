@@ -32,16 +32,16 @@ file(GLOB MATEO_FACE_FILES CONFIGURE_DEPENDS
 juce_add_binary_data(MateoChoirData
     HEADER_NAME MateoChoirData.h
     NAMESPACE MateoChoirData
-    SOURCES Resources/about.txt ${MATEO_FACE_FILES})
+    SOURCES about.txt ${MATEO_FACE_FILES})
 set_target_properties(MateoChoirData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(MATEO_SOURCES
-    Source/ChoirEngine.cpp
-    Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp
-    Source/MateoLookAndFeel.cpp
-    Source/FaceStore.cpp
-    Source/Components.cpp)
+    ChoirEngine.cpp
+    PluginProcessor.cpp
+    PluginEditor.cpp
+    MateoLookAndFeel.cpp
+    FaceStore.cpp
+    Components.cpp)
 
 set(MATEO_DEFS
     JUCE_WEB_BROWSER=0
@@ -80,14 +80,14 @@ target_link_libraries(MateoChoir
 # ---- Tests (Linux/Windows console tools, not needed for the plugin)
 if(MATEO_BUILD_TESTS)
     juce_add_console_app(MateoChoirTests PRODUCT_NAME "MateoChoirTests")
-    target_sources(MateoChoirTests PRIVATE tests/EngineTests.cpp Source/ChoirEngine.cpp)
+    target_sources(MateoChoirTests PRIVATE tests/EngineTests.cpp ChoirEngine.cpp)
     target_compile_definitions(MateoChoirTests PRIVATE ${MATEO_DEFS})
     target_link_libraries(MateoChoirTests PRIVATE
         juce::juce_audio_basics juce::juce_dsp
         juce::juce_recommended_config_flags)
 
     juce_add_console_app(MateoChoirSnapshot PRODUCT_NAME "MateoChoirSnapshot")
-    target_sources(MateoChoirSnapshot PRIVATE tests/Snapshot.cpp ${MATEO_SOURCES})
+    target_sources(MateoChoirSnapshot PRIVATE Snapshot.cpp ${MATEO_SOURCES})
     target_compile_definitions(MateoChoirSnapshot PRIVATE ${MATEO_DEFS} MATEO_SNAPSHOT=1)
     target_link_libraries(MateoChoirSnapshot PRIVATE
         MateoChoirData
